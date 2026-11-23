@@ -159,6 +159,9 @@ textarea.form-control { min-height: 8rem; resize: vertical; }
 .contact-card__title { margin-bottom: 0.5rem; font-size: 1.15rem; font-weight: 800; }
 .contact-card__address { min-height: 3rem; color: var(--color-muted); font-size: 0.86rem; }
 .contact-card__hours { padding-top: 1rem; border-top: 1px solid var(--color-border); color: var(--color-muted); font-size: 0.8rem; }
+.contact-card__phone { margin: 0.75rem 0 0; font-size: 0.86rem; }
+.contact-card__phone a { color: var(--color-text); font-weight: 700; }
+.contact-card__phone a:hover { color: var(--color-accent); }
 .contact-card__button { margin-top: 1rem; }
 .map-shell { overflow: hidden; background: #0e1415; border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
 .city-map { position: relative; min-height: 33rem; }
