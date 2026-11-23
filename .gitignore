@@ -1,0 +1,8 @@
+.venv/
+.test-tools/
+.test-output/
+.kimi/extracted/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
