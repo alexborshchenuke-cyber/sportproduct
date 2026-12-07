@@ -1,0 +1,12 @@
+.git
+.gitignore
+.venv
+.kimi
+.test-tools
+.test-output
+data
+*.exe
+*.log
+Dockerfile
+docker-compose.yml
+.dockerignore

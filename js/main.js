@@ -22,6 +22,16 @@
     try { localStorage.setItem(key, JSON.stringify(value)); }
     catch { /* The shop remains usable when storage is unavailable. */ }
   };
+  const postJSON = async (url, payload) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Ошибка сервера");
+    return data;
+  };
 
   const storedCart = readStorage("volt-cart-v1", {});
   let cart = Object.fromEntries(Object.entries(storedCart).filter(([id, item]) => products[id] && item && Number.isFinite(item.qty) && item.qty > 0).map(([id, item]) => [id, { qty: Math.min(99, Math.floor(item.qty)), option: String(item.option || products[id].options[0]) }]));
@@ -173,7 +183,7 @@
     };
   }
 
-  function renderFavorites() {
+  function updateFavoriteButtons() {
     $$('[data-favorites-count]').forEach(element => { element.textContent = favorites.length; });
     $$('[data-favorite]').forEach(button => {
       const active = favorites.includes(button.dataset.favorite);
@@ -181,6 +191,10 @@
       button.setAttribute("aria-pressed", String(active));
       button.setAttribute("aria-label", active ? `Удалить ${product?.name || "товар"} из избранного` : `Добавить ${product?.name || "товар"} в избранное`);
     });
+  }
+
+  function renderFavorites() {
+    updateFavoriteButtons();
     refreshCatalog();
   }
 
@@ -241,12 +255,17 @@
     setDateLimits();
     const quickForm = $("#quickOrderForm");
     if (quickForm) {
-      quickForm.addEventListener("submit", event => {
+      quickForm.addEventListener("submit", async event => {
         event.preventDefault();
         quickForm.classList.add("was-validated");
         if (!quickForm.checkValidity()) return;
         const data = Object.fromEntries(new FormData(quickForm));
-        saveRecord("volt-requests-v1", { type: "Быстрый заказ", data, createdAt: new Date().toISOString() });
+        const payload = { productId: data.product, name: data.name, email: data.email || "", phone: data.phone, date: data.date || "", comment: data.comment || "" };
+        try {
+          await postJSON("/api/quick-orders", payload);
+        } catch {
+          saveRecord("volt-requests-v1", { type: "Быстрый заказ", data, createdAt: new Date().toISOString() });
+        }
         $("[data-form-success]", quickForm)?.classList.remove("d-none");
         window.setTimeout(() => {
           const modalElement = $("#quickOrderModal");
@@ -260,22 +279,32 @@
     }
     const contactForm = $("#contactForm");
     if (contactForm) {
-      contactForm.addEventListener("submit", event => {
+      contactForm.addEventListener("submit", async event => {
         event.preventDefault();
         contactForm.classList.add("was-validated");
         if (!contactForm.checkValidity()) return;
-        saveRecord("volt-requests-v1", { type: "Обратная связь", data: Object.fromEntries(new FormData(contactForm)), createdAt: new Date().toISOString() });
+        const data = Object.fromEntries(new FormData(contactForm));
+        try {
+          await postJSON("/api/feedback", { name: data.name, email: data.email, topic: data.topic, message: data.message });
+        } catch {
+          saveRecord("volt-requests-v1", { type: "Обратная связь", data, createdAt: new Date().toISOString() });
+        }
         contactForm.reset();
         contactForm.classList.remove("was-validated");
         $("[data-form-success]", contactForm)?.classList.remove("d-none");
       });
     }
     $$('[data-newsletter-form]').forEach(form => {
-      form.addEventListener("submit", event => {
+      form.addEventListener("submit", async event => {
         event.preventDefault();
         form.classList.add("was-validated");
         if (!form.checkValidity()) return;
-        saveRecord("volt-subscribers-v1", { email: new FormData(form).get("email"), createdAt: new Date().toISOString() });
+        const email = new FormData(form).get("email");
+        try {
+          await postJSON("/api/newsletter", { email });
+        } catch {
+          saveRecord("volt-subscribers-v1", { email, createdAt: new Date().toISOString() });
+        }
         form.reset();
         form.classList.remove("was-validated");
         showToast("Промокод START15 — скидка 15% на первый заказ");
@@ -286,7 +315,6 @@
   function initCatalog() {
     const grid = $("#catalogGrid");
     if (!grid) return;
-    const cards = $$('[data-product-card]', grid);
     const form = $("#filtersForm");
     const search = $("#catalog-search");
     const sort = $("#catalogSort");
@@ -303,7 +331,13 @@
     if (params.get("q") && search) search.value = params.get("q").slice(0, 100);
     if (params.get("favorites") === "1") $("#filterFavorites").checked = true;
 
-    const applyFilters = () => {
+    const cardHTML = product => {
+      const oldPrice = product.oldPrice ? `<span class="product-card__old-price">${formatPrice(product.oldPrice)}</span>` : "";
+      const badge = product.badge ? `<span class="product-card__badge${product.isNew ? " product-card__badge--violet" : ""}">${escapeHtml(product.badge)}</span>` : "";
+      return `<article class="product-card card" data-product-card="${product.id}"><a class="product-card__media" href="product.html?id=${product.id}">${badge}<img class="product-card__image" src="${escapeHtml(product.image)}" alt="${escapeHtml(product.alt)}" loading="lazy" width="800" height="650"></a><button class="icon-button product-card__favorite" type="button" data-favorite="${product.id}" aria-label="Добавить ${escapeHtml(product.name)} в избранное" aria-pressed="false"><svg class="icon"><use href="#i-heart"/></svg></button><div class="product-card__body"><span class="product-card__category">${escapeHtml(product.category)}</span><h2 class="product-card__title"><a href="product.html?id=${product.id}">${escapeHtml(product.name)}</a></h2><div class="product-card__meta"><span class="product-card__rating">★ ${product.rating}</span><span>· ${product.reviews} ${plural(product.reviews, ["отзыв", "отзыва", "отзывов"])}</span></div><button class="compare-toggle" type="button" data-compare="${product.id}" aria-pressed="false">Сравнить</button><div class="product-card__footer"><p class="product-card__price">${formatPrice(product.price)}${oldPrice}</p><button class="button button--primary button--sm product-card__cart" type="button" data-add-to-cart="${product.id}">В корзину</button></div></div></article>`;
+    };
+
+    const applyFilters = async () => {
       const categories = $$('input[name="category"]:checked', form).map(input => input.value);
       const query = search.value.trim().toLocaleLowerCase("ru");
       const maxPrice = Number(range.value);
@@ -311,26 +345,40 @@
       const discountOnly = $("#filterDiscount").checked;
       const newOnly = $("#filterNew").checked;
       output.textContent = formatPrice(maxPrice);
-      let visible = 0;
-      cards.forEach(card => {
-        const matches = (!categories.length || categories.includes(card.dataset.category)) &&
-          Number(card.dataset.price) <= maxPrice &&
-          (!query || card.dataset.name.toLocaleLowerCase("ru").includes(query)) &&
-          (!favoritesOnly || favorites.includes(card.dataset.productCard)) &&
-          (!discountOnly || card.dataset.discount === "true") &&
-          (!newOnly || card.dataset.new === "true");
-        card.hidden = !matches;
-        if (matches) visible += 1;
+
+      const queryParams = new URLSearchParams({ maxPrice: String(maxPrice), sort: sort.value, limit: "100" });
+      if (categories.length) queryParams.set("category", categories.join(","));
+      if (query) queryParams.set("q", query);
+      if (discountOnly) queryParams.set("discount", "1");
+      if (newOnly) queryParams.set("new", "1");
+
+      let items;
+      try {
+        const response = await fetch(`/api/products?${queryParams}`);
+        if (!response.ok) throw new Error("API unavailable");
+        items = (await response.json()).items;
+        if (favoritesOnly) items = items.filter(product => favorites.includes(product.id));
+      } catch {
+        items = Object.values(products).filter(product =>
+          (!categories.length || categories.includes(categoryKey(product.id))) &&
+          product.price <= maxPrice &&
+          (!query || `${product.name} ${product.category}`.toLocaleLowerCase("ru").includes(query)) &&
+          (!favoritesOnly || favorites.includes(product.id)) &&
+          (!discountOnly || product.oldPrice) &&
+          (!newOnly || product.isNew)
+        );
+      }
+      items = [...items].sort((a, b) => {
+        if (sort.value === "price-asc") return a.price - b.price;
+        if (sort.value === "price-desc") return b.price - a.price;
+        if (sort.value === "name") return a.name.localeCompare(b.name, "ru");
+        return b.reviews - a.reviews;
       });
-      const sorted = [...cards].sort((a, b) => {
-        if (sort.value === "price-asc") return Number(a.dataset.price) - Number(b.dataset.price);
-        if (sort.value === "price-desc") return Number(b.dataset.price) - Number(a.dataset.price);
-        if (sort.value === "name") return a.dataset.name.localeCompare(b.dataset.name, "ru");
-        return Number(b.dataset.popular) - Number(a.dataset.popular);
-      });
-      sorted.forEach(card => grid.append(card));
-      count.textContent = `${visible} ${plural(visible, ["товар", "товара", "товаров"])}`;
-      empty.hidden = visible > 0;
+      count.textContent = `${items.length} ${plural(items.length, ["товар", "товара", "товаров"])}`;
+      grid.innerHTML = items.map(cardHTML).join("");
+      empty.hidden = items.length > 0;
+      updateFavoriteButtons();
+      renderCompareButtons();
     };
     refreshCatalog = applyFilters;
     form.addEventListener("input", applyFilters);
@@ -412,7 +460,7 @@
     $("[data-product-compare]").dataset.compare = product.id;
     $("[data-review-score]").textContent = product.rating;
     $("[data-review-count]").textContent = `${product.reviews} ${plural(product.reviews, ["отзыв", "отзыва", "отзывов"])}`;
-    $("[data-product-reviews]").innerHTML = productReviews[product.id].map(([author, text]) => `<article class="review-card"><div class="review-card__top"><strong>${author}</strong><span aria-label="Оценка 5 из 5">★★★★★</span></div><p>${text}</p><span class="review-card__label">Проверенная покупка</span></article>`).join("");
+    $("[data-product-reviews]").innerHTML = (productReviews[product.id] || []).map(([author, text]) => `<article class="review-card"><div class="review-card__top"><strong>${author}</strong><span aria-label="Оценка 5 из 5">★★★★★</span></div><p>${text}</p><span class="review-card__label">Проверенная покупка</span></article>`).join("");
     $("[data-product-add]").addEventListener("click", () => addToCart(product.id, 1, selectedOption));
     options.addEventListener("click", event => {
       const button = event.target.closest("[data-option]");
@@ -480,18 +528,31 @@
       }
       refreshOrderSummary();
     });
-    form.addEventListener("submit", event => {
+    form.addEventListener("submit", async event => {
       event.preventDefault();
       form.classList.add("was-validated");
       if (!form.checkValidity() || !cartQuantity()) return;
-      const orderNumber = `V-${Date.now().toString().slice(-6)}`;
-      saveRecord("volt-orders-v1", {
-        number: orderNumber,
-        customer: Object.fromEntries(new FormData(form)),
-        items: cart,
-        total: $("[data-order-total]").textContent,
-        createdAt: new Date().toISOString()
-      });
+      const data = Object.fromEntries(new FormData(form));
+      const items = Object.entries(cart).map(([id, item]) => ({ id, qty: item.qty, option: item.option }));
+      const payload = {
+        name: data.name, surname: data.surname, email: data.email, phone: data.phone,
+        delivery: data.delivery, city: data.city || "", address: data.address || "", date: data.date || "",
+        pickupStore: data.pickupStore || "", payment: data.payment, comment: data.comment || "",
+        promoCode: $("#promoCode").value.trim(), items
+      };
+      let orderNumber = `V-${Date.now().toString().slice(-6)}`;
+      try {
+        const result = await postJSON("/api/orders", payload);
+        orderNumber = result.order.orderNumber;
+      } catch {
+        saveRecord("volt-orders-v1", {
+          number: orderNumber,
+          customer: data,
+          items: cart,
+          total: $("[data-order-total]").textContent,
+          createdAt: new Date().toISOString()
+        });
+      }
       $("[data-order-number]").textContent = orderNumber;
       cart = {};
       writeStorage("volt-cart-v1", cart);
@@ -577,16 +638,32 @@
     }
   });
 
-  initNavigation();
-  initForms();
-  initCatalog();
-  initProduct();
-  initOrder();
-  initMap();
-  initCartPage();
-  initCompare();
-  renderCart();
-  renderFavorites();
-  renderCompareButtons();
-  refreshCompare();
+  async function loadProducts() {
+    try {
+      const response = await fetch("/api/products?limit=100");
+      if (!response.ok) throw new Error("API unavailable");
+      const data = await response.json();
+      const loaded = Object.fromEntries(data.items.map(item => [item.id, item]));
+      Object.keys(products).forEach(id => delete products[id]);
+      Object.assign(products, loaded);
+      cart = Object.fromEntries(Object.entries(cart).filter(([id]) => products[id]));
+      favorites = favorites.filter(id => products[id]);
+      comparison = comparison.filter(id => products[id]);
+    } catch { /* Локальный каталог остаётся доступным без сервера. */ }
+  }
+
+  loadProducts().finally(() => {
+    initNavigation();
+    initForms();
+    initCatalog();
+    initProduct();
+    initOrder();
+    initMap();
+    initCartPage();
+    initCompare();
+    renderCart();
+    renderFavorites();
+    renderCompareButtons();
+    refreshCompare();
+  });
 })();
